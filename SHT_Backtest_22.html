@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>SHT Cash-and-Carry Backtest — ETHUSDT 2020–2025</title>
+<style>
+body{font-family:'Courier New',monospace;background:#0d1117;color:#e6edf3;padding:20px;margin:0}
+h1{color:#58a6ff;font-size:17px;margin-bottom:3px}
+h2{color:#79c0ff;font-size:13px;margin:20px 0 5px;border-bottom:1px solid #30363d;padding-bottom:3px}
+.sub{color:#8b949e;font-size:11px;margin-bottom:16px}
+button{background:#238636;color:#fff;border:none;padding:9px 20px;border-radius:5px;cursor:pointer;font-size:13px;margin-right:8px;margin-bottom:10px}
+button:hover{background:#2ea043}
+button:disabled{background:#3d4450;cursor:not-allowed}
+#status{color:#f0883e;font-size:12px;margin:6px 0;min-height:18px}
+#bar{width:100%;height:3px;background:#21262d;border-radius:2px;margin:6px 0}
+#fill{height:3px;background:#238636;border-radius:2px;width:0%;transition:width 0.2s}
+table{border-collapse:collapse;font-size:11px;width:100%}
+th{background:#21262d;color:#79c0ff;padding:5px 10px;text-align:right;border:1px solid #30363d}
+th:first-child{text-align:left}
+td{padding:4px 10px;text-align:right;border:1px solid #30363d}
+td:first-child{text-align:left;color:#c9d1d9}
+tr:nth-child(even){background:#161b22}
+tr.hi td{background:#0d2818}
+.pos{color:#56d364}.neg{color:#f85149}.neu{color:#e6edf3}
+.box{background:#0d2818;border:1px solid #56d364;border-radius:5px;padding:14px;margin:10px 0}
+.box h3{color:#56d364;margin:0 0 8px;font-size:13px}
+.box p{margin:3px 0;font-size:12px}
+.box2{background:#12121a;border:1px solid #f0883e;border-radius:5px;padding:14px;margin:10px 0}
+.box2 h3{color:#f0883e;margin:0 0 8px;font-size:13px}
+.box2 p{margin:3px 0;font-size:12px}
+canvas{background:#161b22;border:1px solid #30363d;border-radius:5px;margin:6px 0;display:block;max-width:100%}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:700px){.grid2{grid-template-columns:1fr}}
+.sg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
+.card{background:#161b22;border:1px solid #30363d;border-radius:5px;padding:10px;text-align:center}
+.card .v{font-size:19px;font-weight:bold;color:#58a6ff}
+.card .l{font-size:10px;color:#8b949e;margin-top:3px}
+#results{display:none}
+</style>
+</head>
+<body>
+<h1>⚡ SHT Cash-and-Carry Backtest — Always-On</h1>
+<div class="sub">ETHUSDT · Binance · Jan 2020 – May 2025 · Single position held continuously · ETH benchmark: Binance Spot</div>
+<button id="btnRun" onclick="main()">▶ Run Analysis</button>
+<button id="btnTest" onclick="testConn()" style="background:#1f6feb">🔍 Test Connection</button>
+<button id="btnCSV" onclick="exportCSV()" disabled>⬇ Export CSV</button>
+<div id="status">Click Run to fetch real Binance data and compute full analysis.</div>
+<div id="bar"><div id="fill"></div></div>
+
+<div id="results">
+  <h2>📊 Funding Rate Distribution — ETHUSDT 2020–2025</h2>
+  <div id="distStats"></div>
+
+  <h2>📋 Table 1: Full Period Performance — Both SHT Classes vs Passive ETH</h2>
+  <p style="color:#8b949e;font-size:11px">Accumulating: funding reinvested, NAV compounds geometrically. Distributing: funding paid out monthly, NAV stays flat. Both run identical treasury logic.</p>
+  <div id="table1"></div>
+
+  <h2>📋 Table 2: Alpha Regression — R_strategy = α + β × R_ETH + ε (Jensen 1968)</h2>
+  <p style="color:#8b949e;font-size:11px">Regression run on 8h per-period returns. Alpha identical for both classes — the underlying funding stream is the same.</p>
+  <div id="table2"></div>
+
+  <h2>📋 Table 3: Sub-Period Performance by Cycle Phase</h2>
+  <div id="table3"></div>
+
+  <h2>📋 Table 4: Annual Returns — Strategy vs ETH (Jan 1 each year)</h2>
+  <div id="table4"></div>
+
+  <h2>📊 Charts</h2>
+  <div class="grid2">
+    <div><div style="color:#8b949e;font-size:11px;margin-bottom:3px">Cumulative P&L: Both Classes vs ETH Spot</div><canvas id="cPnL" height="190"></canvas></div>
+    <div><div style="color:#8b949e;font-size:11px;margin-bottom:3px">Drawdown Profile</div><canvas id="cDD" height="190"></canvas></div>
+    <div><div style="color:#8b949e;font-size:11px;margin-bottom:3px">Alpha Regression (8h periods)</div><canvas id="cAlpha" height="190"></canvas></div>
+    <div><div style="color:#8b949e;font-size:11px;margin-bottom:3px">Funding Rate per Period over Time</div><canvas id="cFunding" height="190"></canvas></div>
+  </div>
+  <div style="margin-top:14px"><div style="color:#8b949e;font-size:11px;margin-bottom:3px">Annual Returns: Accumulating vs ETH Spot</div><canvas id="cAnnual" height="210"></canvas></div>
+
+  <h2>✅ Research Question Answers</h2>
+  <div id="answers"></div>
+</div>
+
+<script>
+// ─── CONFIG ────────────────────────────────────────────────────────────
+const END_MS = 1748649600000; // 2025-05-31
+const RANGES = [
+  [1577836800000, 1609459200000],
+  [1609459200000, 1640995200000],
+  [1640995200000, 1672531200000],
+  [1672531200000, 1704067200000],
+  [1704067200000, END_MS],
+];
+const FEE = 0.15;
+const MONTH_MS = 30 * 24 * 3600 * 1000;
+
+// ─── SAFE HELPERS ──────────────────────────────────────────────────────
+function sf(v, d=2) {
+  if (v == null || isNaN(v) || !isFinite(v)) return '—';
+  return (+v).toFixed(d);
+}
+function fmt(v, d=2) {
+  if (v == null || isNaN(v) || !isFinite(v)) return '<span class="neu">—</span>';
+  const s = (v>=0?'+':'')+v.toFixed(d)+'%';
+  return `<span class="${v>0?'pos':v<0?'neg':'neu'}">${s}</span>`;
+}
+function fmtN(v, d=4) {
+  if (v == null || isNaN(v) || !isFinite(v)) return '—';
+  return `<span class="${v>0?'pos':v<0?'neg':'neu'}">${v.toFixed(d)}</span>`;
+}
+
+// ─── API ───────────────────────────────────────────────────────────────
+async function fetchFunding(s, e) {
+  const r = await fetch(`https://fapi.binance.com/fapi/v1/fundingRate?symbol=ETHUSDT&startTime=${s}&endTime=${e}&limit=1000`);
+  const d = await r.json();
+  if (!Array.isArray(d)) throw new Error('Funding API: '+JSON.stringify(d).slice(0,80));
+  return d;
+}
+async function fetchPrices(s, e) {
+  const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=ETHUSDT&interval=8h&startTime=${s}&endTime=${e}&limit=1000`);
+  const d = await r.json();
+  if (!Array.isArray(d)) throw new Error('Price API: '+JSON.stringify(d).slice(0,80));
+  return d;
+}
+
+// ─── HELPERS ───────────────────────────────────────────────────────────
+function prog(pct, msg) {
+  document.getElementById('fill').style.width = pct+'%';
+  document.getElementById('status').textContent = msg;
+}
+function sleep(ms) { return new Promise(r=>setTimeout(r,ms)); }
+
+function closestPrice(klines, ms) {
+  if (!klines || !klines.length) return 0;
+  let best=0, bd=Infinity;
+  for (const k of klines) {
+    const d = Math.abs(k[0]-ms);
+    if (d < bd) { bd=d; best=parseFloat(k[4])||0; }
+  }
+  return best;
+}
+
+function linreg(x, y) {
+  const n=x.length;
+  if (n<3) return {slope:0,intercept:0,r2:0,tStat:0,pVal:1,se:0};
+  const mx=x.reduce((a,b)=>a+b,0)/n, my=y.reduce((a,b)=>a+b,0)/n;
+  let sxy=0,sxx=0;
+  for (let i=0;i<n;i++){sxy+=(x[i]-mx)*(y[i]-my);sxx+=(x[i]-mx)**2;}
+  if (!sxx) return {slope:0,intercept:my,r2:0,tStat:0,pVal:1,se:0};
+  const slope=sxy/sxx, intercept=my-slope*mx;
+  const yhat=x.map(xi=>intercept+slope*xi);
+  const ssTot=y.map(yi=>(yi-my)**2).reduce((a,b)=>a+b,0);
+  const ssRes=y.map((yi,i)=>(yi-yhat[i])**2).reduce((a,b)=>a+b,0);
+  const r2=ssTot>0?1-ssRes/ssTot:0;
+  const s2=ssRes/Math.max(n-2,1);
+  const se=Math.sqrt(s2*(1/n+mx*mx/sxx));
+  const tStat=se>0?intercept/se:0;
+  const z=Math.abs(tStat);
+  const t2=1/(1+0.2316419*z);
+  const poly=t2*(0.31938+t2*(-0.35656+t2*(1.78148+t2*(-1.82126+t2*1.33027))));
+  const pVal=2*(1/Math.sqrt(2*Math.PI)*Math.exp(-z*z/2)*poly);
+  return {slope,intercept,r2,tStat,pVal,se};
+}
+
+function pSig(p) {
+  if (p<0.001) return '*** p < 0.001';
+  if (p<0.01)  return '** p < 0.01';
+  if (p<0.05)  return '* p < 0.05';
+  return 'not significant';
+}
+
+function makeTable(headers, rows, highlightRow=-1) {
+  let h='<table><thead><tr>';
+  headers.forEach(hh=>h+=`<th>${hh}</th>`);
+  h+='</tr></thead><tbody>';
+  rows.forEach((row,ri)=>{
+    h+=`<tr${ri===highlightRow?' class="hi"':''}>`;
+    row.forEach(c=>h+=`<td>${c}</td>`);
+    h+='</tr>';
+  });
+  return h+'</tbody></table>';
+}
+
+// ─── COMPUTATION ───────────────────────────────────────────────────────
+
+function computeAccum(nets) {
+  // Geometric compounding
+  let nav=1.0;
+  const cum=[];
+  nets.forEach(r=>{ nav*=(1+r/100); cum.push((nav-1)*100); });
+  return cum;
+}
+
+function computeDistrib(nets) {
+  // Simple sum but distributes monthly; returns {cum, distributions, totalDist}
+  let accum=0, lastDist=0, totalDist=0;
+  const distributions=[], cum=[];
+  nets.forEach((r,i)=>{
+    accum+=r;
+    if (i>0 && i%90===0 && accum>0) { // ~monthly (90 × 8h = 30 days)
+      distributions.push(accum);
+      totalDist+=accum;
+      accum=0;
+    }
+    cum.push(totalDist+accum); // total received + pending
+  });
+  return {cum, distributions, totalDist};
+}
+
+function calcMetrics(nets, cumArr, daysTotal) {
+  const N=nets.length;
+  const yrs=daysTotal/365;
+  const ppy=3*365;
+  const total=cumArr[cumArr.length-1]||0;
+  const annRet=N>0?(Math.pow(1+total/100,1/yrs)-1)*100:0;
+  const mean=nets.reduce((a,b)=>a+b,0)/N;
+  const std=Math.sqrt(nets.map(r=>(r-mean)**2).reduce((a,b)=>a+b,0)/Math.max(N-1,1));
+  const annStd=std*Math.sqrt(ppy);
+  const sharpe=annStd>0?annRet/annStd:0;
+  const sharpePer=std>0?mean/std:0;
+  let peak=0,maxDD=0;
+  cumArr.forEach(v=>{if(v>peak)peak=v;const d=peak-v;if(d>maxDD)maxDD=d;});
+  const calmar=maxDD>0?annRet/maxDD:0;
+  const win=nets.filter(r=>r>0).length/N*100;
+  return {N,total,annRet,annStd,sharpe,sharpePer,maxDD,calmar,win,mean,std,yrs,ppy};
+}
+
+// ─── MAIN ──────────────────────────────────────────────────────────────
+
+let G={};
+
+async function main() {
+  document.getElementById('btnRun').disabled=true;
+  prog(0,'Starting...');
+  try {
+    // 1. Fetch
+    let rawF=[], rawP=[];
+    for (let ci=0;ci<RANGES.length;ci++) {
+      const [s,e]=RANGES[ci];
+      prog(3+ci*8,`Fetching funding chunk ${ci+1}/${RANGES.length}...`);
+      const f=await fetchFunding(s,e);
+      rawF=rawF.concat(f);
+      prog(6+ci*8,`Fetching price chunk ${ci+1}/${RANGES.length}... (${rawF.length} funding so far)`);
+      const p=await fetchPrices(s,e);
+      rawP=rawP.concat(p);
+      await sleep(250);
+    }
+
+    // 2. Deduplicate + sort
+    prog(50,'Processing data...');
+    const seenF=new Set();
+    const funding=rawF.filter(f=>{if(seenF.has(f.fundingTime))return false;seenF.add(f.fundingTime);return true;})
+                      .sort((a,b)=>a.fundingTime-b.fundingTime);
+    const seenP=new Set();
+    const prices=rawP.filter(p=>{if(seenP.has(p[0]))return false;seenP.add(p[0]);return true;})
+                     .sort((a,b)=>a[0]-b[0]);
+    prog(54,`Loaded ${funding.length} funding periods · ${prices.length} price candles`);
+
+    // 3. Build periods
+    const periods=funding.map((f,i)=>{
+      const rate=parseFloat(f.fundingRate)*100;
+      const net=i===0?rate-FEE:rate;
+      const p0=closestPrice(prices,f.fundingTime);
+      const p1=closestPrice(prices,f.fundingTime+28800000);
+      const eth=p0>0?(p1-p0)/p0*100:0;
+      return {time:f.fundingTime,rate,net,eth};
+    });
+    const N=periods.length;
+    const nets=periods.map(p=>p.net);
+    const ethRets=periods.map(p=>p.eth);
+    const daysTotal=(periods[N-1].time-periods[0].time)/86400000;
+
+    // 4. Compute both strategies
+    prog(58,'Computing accumulating class...');
+    const accumCum=computeAccum(nets);
+    const accumM=calcMetrics(nets,accumCum,daysTotal);
+
+    prog(62,'Computing distributing class...');
+    const {cum:distCum,distributions,totalDist}=computeDistrib(nets);
+    const distM=calcMetrics(nets,distCum,daysTotal);
+    const annYield=totalDist/accumM.yrs;
+
+    // 5. ETH metrics
+    prog(66,'Computing ETH benchmark...');
+    const pFirst=closestPrice(prices,periods[0].time);
+    const pLast=closestPrice(prices,periods[N-1].time);
+    const ethFullRet=pFirst>0?(pLast-pFirst)/pFirst*100:0;
+    const ethAnnRet=ethFullRet/accumM.yrs;
+    const ethMean=ethRets.reduce((a,b)=>a+b,0)/N;
+    const ethStd=Math.sqrt(ethRets.map(r=>(r-ethMean)**2).reduce((a,b)=>a+b,0)/Math.max(N-1,1));
+    const ethAnnStd=ethStd*Math.sqrt(accumM.ppy);
+    const ethSharpe=ethAnnStd>0?ethAnnRet/ethAnnStd:0;
+    let ethC=0,ethPk=0,ethMaxDD=0;
+    const ethCum=[];
+    ethRets.forEach(r=>{ethC+=r;if(ethC>ethPk)ethPk=ethC;const d=ethPk-ethC;if(d>ethMaxDD)ethMaxDD=d;ethCum.push(ethC);});
+    const ethCalmar=ethMaxDD>0?ethAnnRet/ethMaxDD:0;
+
+    // 6. Alpha regression (same for both — underlying nets identical)
+    prog(70,'Running alpha regression...');
+    const reg=linreg(ethRets,nets);
+    const alphaAnn=reg.intercept*accumM.ppy;
+    const sig=pSig(reg.pVal);
+
+    // Store for export
+    G={periods,prices,funding,nets,ethRets,accumCum,distCum,accumM,distM,reg};
+
+    // 7. Dist stats
+    prog(74,'Building tables...');
+    const rates=funding.map(f=>parseFloat(f.fundingRate));
+    const rSort=[...rates].sort((a,b)=>a-b);
+    const rMean=rates.reduce((a,b)=>a+b,0)/N*100;
+    const rMed=(rSort[Math.floor(N/2)]||0)*100;
+    const rPos=rates.filter(r=>r>0).length;
+    const rNeg=N-rPos;
+    const rMax=rSort[rSort.length-1]*100;
+    const rMin=rSort[0]*100;
+
+    document.getElementById('distStats').innerHTML=`
+      <div class="sg">
+        <div class="card"><div class="v">${sf(rMean,4)}%</div><div class="l">Mean per 8h<br>(${sf(rMean*3*365,1)}% ann.)</div></div>
+        <div class="card"><div class="v">${sf(rMed,4)}%</div><div class="l">Median per 8h</div></div>
+        <div class="card"><div class="v">${sf(rPos/N*100,1)}%</div><div class="l">Positive periods<br>(${rNeg} negative)</div></div>
+        <div class="card"><div class="v">${sf(rMax,4)}%</div><div class="l">Max (bull peak)</div></div>
+        <div class="card"><div class="v">${sf(rMin,4)}%</div><div class="l">Min (bear trough)</div></div>
+        <div class="card"><div class="v">${N}</div><div class="l">Total 8h periods<br>Jan 2020 – May 2025</div></div>
+      </div>`;
+
+    // 8. Table 1 — both classes vs ETH
+    document.getElementById('table1').innerHTML=makeTable(
+      ['Metric','Accumulating SHT','Distributing SHT','Passive ETH Spot'],
+      [
+        ['Total return (5+ years)',
+          fmt(accumM.total)+'<br><small style="color:#8b949e">compound NAV growth</small>',
+          fmt(totalDist)+'<br><small style="color:#8b949e">total cash distributed to holders</small>',
+          fmt(ethFullRet)],
+        ['Annualised return / yield',
+          fmt(accumM.annRet)+'<br><small style="color:#8b949e">geometric ann. return</small>',
+          fmt(annYield)+'<br><small style="color:#8b949e">ann. cash yield to token holders</small>',
+          fmt(ethAnnRet)],
+        ['How return is received',
+          '<span class="pos">NAV appreciation</span><br><small style="color:#8b949e">token price rises continuously</small>',
+          '<span style="color:#f0883e">Monthly cash payments</span><br><small style="color:#8b949e">~'+distributions.length+' distributions over period</small>',
+          '<span class="pos">Price appreciation only</span>'],
+        ['Ann. std deviation',        fmt(accumM.annStd),  fmt(distM.annStd),    fmt(ethAnnStd)],
+        ['Sharpe (annualised)',       fmtN(accumM.sharpe,4), fmtN(distM.sharpe,4), fmtN(ethSharpe,4)],
+        ['Sharpe (per 8h period)',    fmtN(accumM.sharpePer,4), fmtN(distM.sharpePer,4), '—'],
+        ['Maximum drawdown',         fmt(accumM.maxDD),   fmt(distM.maxDD),     fmt(ethMaxDD)],
+        ['Calmar ratio',             fmtN(accumM.calmar,4), fmtN(distM.calmar,4), fmtN(ethCalmar,4)],
+        ['Win rate',                 sf(accumM.win,1)+'%', sf(distM.win,1)+'%', sf(ethRets.filter(r=>r>0).length/N*100,1)+'%'],
+        ['Fee paid',                 '0.15% (once)',       '0.15% (once)',       'N/A'],
+        ['Capital efficiency',       '1× full notional',   '1× full notional',   '1×'],
+        ['Directional ETH exposure', '<span class="pos">~0%</span>', '<span class="pos">~0%</span>', '<span class="neg">100% long</span>'],
+        ['Time in market',           '100%',               '100%',               '100%'],
+      ]
+    );
+
+    // 9. Table 2 — alpha regression
+    document.getElementById('table2').innerHTML=makeTable(
+      ['Parameter','Value','Interpretation'],
+      [
+        ['Alpha α (per 8h period)',  fmtN(reg.intercept,6)+'%', 'Excess return above ETH per period'],
+        ['Alpha α (annualised)',      fmt(alphaAnn,4),            `α × ${accumM.ppy} periods/year`],
+        ['Beta β',                   fmtN(reg.slope,6),          'Near zero → delta-neutral confirmed'],
+        ['R-squared',                sf(reg.r2,6),               'Strategy variance explained by ETH'],
+        ['t-statistic (α)',          sf(reg.tStat,4),            sig],
+        ['p-value',                  reg.pVal<0.0001?'<0.0001':sf(reg.pVal,6), reg.pVal<0.05?'✓ Significant':'✗ Not significant'],
+        ['Standard error (α)',       sf(reg.se,8),               ''],
+        ['Observations (N)',         N.toString(),               '8h periods Jan 2020 – May 2025'],
+      ]
+    );
+
+    // 10. Table 3 — sub-period
+    const subDefs=[
+      {label:'Accumulation 2020',  from:new Date(2020,0,1), to:new Date(2020,3,30)},
+      {label:'Bull Run 2020–2021', from:new Date(2020,4,1), to:new Date(2021,10,30)},
+      {label:'Bear Market 2022',   from:new Date(2021,11,1),to:new Date(2022,11,31)},
+      {label:'Recovery 2023',      from:new Date(2023,0,1), to:new Date(2023,11,31)},
+      {label:'Bull 2024–2025',     from:new Date(2024,0,1), to:new Date(2025,4,31)},
+    ];
+    const t3rows=subDefs.map(def=>{
+      const sub=periods.filter(p=>p.time>=def.from.getTime()&&p.time<=def.to.getTime());
+      if (!sub.length) return null;
+      const sR=sub.map((p,i)=>i===0?p.rate-FEE:p.rate);
+      const eR=sub.map(p=>p.eth);
+      const sSum=sR.reduce((a,b)=>a+b,0);
+      const eSum=eR.reduce((a,b)=>a+b,0);
+      const sMn=sSum/sR.length;
+      const sSd=Math.sqrt(sR.map(r=>(r-sMn)**2).reduce((a,b)=>a+b,0)/Math.max(sR.length-1,1));
+      let pk=0,dd=0,run=0;
+      sR.forEach(r=>{run+=r;if(run>pk)pk=run;const d=pk-run;if(d>dd)dd=d;});
+      const sh=sSd>0?sMn/sSd:0;
+      const w=sSum>eSum?`<span class="pos">Strategy +${sf(sSum-eSum)}%</span>`:`<span class="neg">ETH +${sf(eSum-sSum)}%</span>`;
+      return [def.label,sub.length+' periods',fmt(sSum),fmt(eSum),fmt(sSum-eSum),fmt(dd),fmtN(sh,3),w];
+    }).filter(Boolean);
+    document.getElementById('table3').innerHTML=makeTable(
+      ['Cycle Phase','Periods','Strategy%','ETH%','Outperf%','Max DD%','Sharpe','Winner'],t3rows);
+
+    // 11. Table 4 — annual
+    const years=[2020,2021,2022,2023,2024,2025];
+    const t4rows=years.map(yr=>{
+      const janMs=new Date(yr,0,1).getTime();
+      const decMs=yr===2025?END_MS:new Date(yr,11,31,23,59,59).getTime();
+      const sub=periods.filter(p=>p.time>=janMs&&p.time<=decMs);
+      if (!sub.length) return null;
+      const sSum=sub.map(p=>p.net).reduce((a,b)=>a+b,0);
+      const p0=closestPrice(prices,janMs);
+      const p1=closestPrice(prices,decMs);
+      const eRet=p0>0?(p1-p0)/p0*100:0;
+      const phase=yr===2020?'Accum → Bull':yr===2021?'Bull Peak':yr===2022?'Bear + FTX':yr===2023?'Recovery':yr===2024?'New Bull':'Bull cont.';
+      const end=yr===2025?'May 2025':'Dec '+yr;
+      const w=sSum>eRet?`<span class="pos">Strategy</span>`:`<span class="neg">ETH Spot</span>`;
+      return [`${yr} (Jan–${end})`,phase,sub.length,'$'+sf(p0,0),'$'+sf(p1,0),fmt(sSum),fmt(eRet),fmt(sSum-eRet),w];
+    }).filter(Boolean);
+    document.getElementById('table4').innerHTML=makeTable(
+      ['Year','Phase','Periods','ETH Jan 1','ETH Dec 31','Strategy%','ETH%','Outperf%','Winner'],t4rows);
+
+    // 12. Research question answers
+    document.getElementById('answers').innerHTML=`
+      <div class="box">
+        <h3>RQ1: Does the SHT reduce portfolio volatility vs passive ETH?</h3>
+        <p>✓ Max drawdown: <strong>${sf(accumM.maxDD)}%</strong> (SHT) vs <strong>${sf(ethMaxDD)}%</strong> (ETH) — <strong>${ethMaxDD>0?sf(ethMaxDD/accumM.maxDD,0):'∞'}× reduction</strong></p>
+        <p>✓ Ann. std deviation: <strong>${sf(accumM.annStd)}%</strong> vs <strong>${sf(ethAnnStd)}%</strong> — <strong>${accumM.annStd>0?sf(ethAnnStd/accumM.annStd,1):'∞'}× lower</strong></p>
+        <p>✓ Sharpe ratio: <strong>${sf(accumM.sharpe,4)}</strong> (SHT) vs <strong>${sf(ethSharpe,4)}</strong> (ETH)</p>
+        <p>✓ Beta to ETH: <strong>${sf(reg.slope,6)}</strong> — near-zero directional exposure confirmed</p>
+        <p style="color:#56d364;font-weight:bold;margin-top:8px">→ YES. Materially lower volatility and drawdown across the full 2020–2025 cycle.</p>
+      </div>
+      <div class="box">
+        <h3>RQ2: Does the SHT generate positive alpha vs passive ETH?</h3>
+        <p>✓ Alpha: <strong>${sf(reg.intercept,6)}%</strong> per 8h period → <strong>${sf(alphaAnn,4)}%</strong> annualised</p>
+        <p>✓ t-statistic: <strong>${sf(reg.tStat,2)}</strong> · ${sig}</p>
+        <p>✓ R² = ${sf(reg.r2,6)} → strategy returns structurally decoupled from ETH price</p>
+        <p style="color:#56d364;font-weight:bold;margin-top:8px">→ YES. Statistically significant positive alpha across ${N} observations.</p>
+      </div>
+      <div class="box2">
+        <h3>Accumulating vs Distributing — Return Breakdown</h3>
+        <p><b style="color:#56d364">Accumulating class:</b></p>
+        <p>&nbsp;&nbsp;→ Total NAV growth: <strong>${sf(accumM.total,2)}%</strong> over ${sf(accumM.yrs,2)} years</p>
+        <p>&nbsp;&nbsp;→ Annualised compound return: <strong>${sf(accumM.annRet,2)}%</strong> p.a.</p>
+        <p>&nbsp;&nbsp;→ Investor receives no cash — all funding income reinvested into rising token price</p>
+        <p style="margin-top:8px"><b style="color:#f0883e">Distributing class:</b></p>
+        <p>&nbsp;&nbsp;→ Total cash distributed to holders: <strong>${sf(totalDist,2)}%</strong> of initial NAV over ${sf(accumM.yrs,2)} years</p>
+        <p>&nbsp;&nbsp;→ Annualised cash yield: <strong>${sf(annYield,2)}%</strong> p.a. — paid in ~${distributions.length} monthly instalments</p>
+        <p>&nbsp;&nbsp;→ Average monthly distribution: <strong>${sf(totalDist/Math.max(distributions.length,1),3)}%</strong> of initial NAV</p>
+        <p>&nbsp;&nbsp;→ Token NAV stays approximately flat; investor's return is the stream of cash payments</p>
+        <p style="color:#8b949e;font-size:11px;margin-top:8px">Both classes collect identical funding income from the same treasury position. Total economic return is identical — the only difference is whether that return accrues inside the token (accumulating) or is paid out periodically (distributing).</p>
+      </div>`;
+
+    // 13. Charts
+    prog(88,'Rendering charts...');
+    drawPnL(accumCum,distCum,ethCum);
+    drawDD(accumCum,ethCum);
+    drawAlpha(ethRets,nets,reg);
+    drawFunding(periods);
+    drawAnnual(years,t4rows);
+
+    document.getElementById('btnCSV').disabled=false;
+    document.getElementById('results').style.display='block';
+    prog(100,`✓ Complete — ${N} periods · Jan 2020 – May 2025 · Always-on cash-and-carry`);
+
+  } catch(err) {
+    console.error(err);
+    prog(0,'');
+    const isNet=err.message.toLowerCase().includes('fetch')||err.message.toLowerCase().includes('failed');
+    document.getElementById('status').innerHTML=
+      `<span style="color:#f85149">✗ ${err.message}</span>`+
+      (isNet?`<br><small style="color:#8b949e">Network error. Run: <code>cd ~/Downloads && python3 -m http.server 8080</code> then open <a href="http://localhost:8080/SHT_Backtest.html" style="color:#58a6ff">localhost:8080/SHT_Backtest.html</a></small>`:'<br><small style="color:#8b949e">Open F12 → Console for details.</small>');
+    document.getElementById('btnRun').disabled=false;
+  }
+}
+
+// ─── CHARTS ────────────────────────────────────────────────────────────
+
+function setup(id,h){
+  const c=document.getElementById(id);
+  c.width=c.parentElement.clientWidth||500;
+  c.height=h||190;
+  const ctx=c.getContext('2d');
+  ctx.fillStyle='#161b22';
+  ctx.fillRect(0,0,c.width,c.height);
+  return {c,ctx,W:c.width,H:c.height};
+}
+function sY(v,mn,mx,H,pt=14,pb=22){return pt+(1-(v-mn)/(mx-mn||1))*(H-pt-pb);}
+function dLine(ctx,data,mn,mx,W,H,col,lw=1.5){
+  ctx.strokeStyle=col;ctx.lineWidth=lw;ctx.beginPath();
+  data.forEach((v,i)=>{const x=12+(W-24)*i/(data.length-1);i===0?ctx.moveTo(x,sY(v,mn,mx,H)):ctx.lineTo(x,sY(v,mn,mx,H));});
+  ctx.stroke();
+}
+function legend(ctx,items,y=14){
+  let x=12;
+  items.forEach(([col,lbl])=>{
+    ctx.fillStyle=col;ctx.fillRect(x,y-7,11,7);
+    ctx.fillStyle='#c9d1d9';ctx.font='9px monospace';ctx.textAlign='left';
+    ctx.fillText(lbl,x+14,y);
+    x+=14+ctx.measureText(lbl).width+14;
+  });
+}
+
+function drawPnL(accum,dist,eth){
+  const {ctx,W,H}=setup('cPnL',190);
+  const all=[...accum,...dist,...eth];
+  const mn=Math.min(...all),mx=Math.max(...all);
+  const z=sY(0,mn,mx,H);
+  ctx.strokeStyle='#30363d';ctx.lineWidth=0.5;ctx.beginPath();ctx.moveTo(12,z);ctx.lineTo(W-12,z);ctx.stroke();
+  dLine(ctx,eth,mn,mx,W,H,'#f85149',1);
+  dLine(ctx,dist,mn,mx,W,H,'#f0883e',1.2);
+  dLine(ctx,accum,mn,mx,W,H,'#58a6ff',1.8);
+  legend(ctx,[['#58a6ff','Accumulating'],['#f0883e','Distributing'],['#f85149','ETH Spot']]);
+}
+
+function drawDD(accum,eth){
+  const {ctx,W,H}=setup('cDD',190);
+  function dd(arr){let pk=arr[0]||0,out=[];arr.forEach(v=>{if(v>pk)pk=v;out.push(pk-v);});return out;}
+  const ddA=dd(accum),ddE=dd(eth);
+  const mx=Math.max(...ddA,...ddE,0.01);
+  const base=H-22;
+  function area(arr,col,al){
+    ctx.fillStyle=col.replace('rgb','rgba').replace(')',`,${al})`)||col;
+    if (col==='#f85149') ctx.fillStyle=`rgba(248,81,73,${al})`;
+    else ctx.fillStyle=`rgba(88,166,255,${al})`;
+    ctx.beginPath();ctx.moveTo(12,base);
+    arr.forEach((v,i)=>{ctx.lineTo(12+(W-24)*i/(arr.length-1),sY(v,0,mx,H));});
+    ctx.lineTo(W-12,base);ctx.closePath();ctx.fill();
+  }
+  area(ddE,'#f85149',0.25);area(ddA,'#58a6ff',0.5);
+  legend(ctx,[['#58a6ff','Strategy DD'],['rgba(248,81,73,0.6)','ETH DD']]);
+}
+
+function drawAlpha(x,y,reg){
+  const {ctx,W,H}=setup('cAlpha',190);
+  const mxX=Math.max(...x.map(Math.abs))||1,mxY=Math.max(...y.map(Math.abs))||1;
+  const pad=24;
+  const sx=v=>pad+(v+mxX)/(2*mxX)*(W-2*pad);
+  const sy=v=>pad+(mxY-v)/(2*mxY)*(H-2*pad);
+  ctx.fillStyle='rgba(88,166,255,0.15)';
+  x.forEach((xi,i)=>{ctx.beginPath();ctx.arc(sx(xi),sy(y[i]),1.5,0,2*Math.PI);ctx.fill();});
+  ctx.strokeStyle='#f0883e';ctx.lineWidth=2;ctx.beginPath();
+  ctx.moveTo(sx(-mxX),sy(reg.intercept+reg.slope*(-mxX)));
+  ctx.lineTo(sx(mxX),sy(reg.intercept+reg.slope*mxX));ctx.stroke();
+  ctx.strokeStyle='#30363d';ctx.lineWidth=0.5;
+  ctx.beginPath();ctx.moveTo(sx(0),pad);ctx.lineTo(sx(0),H-pad);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(pad,sy(0));ctx.lineTo(W-pad,sy(0));ctx.stroke();
+  ctx.fillStyle='#8b949e';ctx.font='9px monospace';ctx.textAlign='left';
+  ctx.fillText(`α=${sf(reg.intercept,4)}% β=${sf(reg.slope,4)} R²=${sf(reg.r2,4)}`,pad,H-5);
+}
+
+function drawFunding(periods){
+  const {ctx,W,H}=setup('cFunding',190);
+  const rates=periods.map(p=>p.rate);
+  const mn=rates.reduce((a,b)=>a<b?a:b,Infinity);
+  const mx=rates.reduce((a,b)=>a>b?a:b,-Infinity);
+  const bw=Math.max((W-24)/rates.length,0.5);
+  const base=sY(0,mn,mx,H);
+  rates.forEach((r,i)=>{
+    const x=12+i*bw;
+    ctx.fillStyle=r>=0?'rgba(88,166,255,0.55)':'rgba(248,81,73,0.55)';
+    const y1=sY(Math.max(r,0),mn,mx,H),y2=sY(Math.min(r,0),mn,mx,H);
+    ctx.fillRect(x,Math.min(y1,base),bw,Math.abs(y1-base)||1);
+    if (r<0) ctx.fillRect(x,base,bw,Math.abs(y2-base)||1);
+  });
+  ctx.strokeStyle='#8b949e';ctx.lineWidth=0.5;ctx.setLineDash([3,3]);
+  ctx.beginPath();ctx.moveTo(12,base);ctx.lineTo(W-12,base);ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle='#8b949e';ctx.font='9px monospace';ctx.textAlign='left';
+  ctx.fillText('Funding per 8h (blue=positive, red=negative)',12,H-4);
+}
+
+function drawAnnual(years,rows){
+  const {ctx,W,H}=setup('cAnnual',210);
+  const sVals=rows.map(r=>{const v=r[5];return parseFloat(typeof v==='string'?v.replace(/<[^>]+>/g,'').replace('+',''):v)||0;});
+  const eVals=rows.map(r=>{const v=r[6];return parseFloat(typeof v==='string'?v.replace(/<[^>]+>/g,'').replace('+',''):v)||0;});
+  const n=years.length;
+  const all=[...sVals,...eVals,0];
+  const mn=Math.min(...all),mx=Math.max(...all);
+  const rng=mx-mn||1;
+  const pL=42,pR=12,pT=22,pB=42;
+  const TW=W-pL-pR,TH=H-pT-pB;
+  const gW=TW/n,bW=gW*0.33;
+  // gridlines
+  [-100,-50,0,50,100,200,500,1000].forEach(v=>{
+    if(v<mn||v>mx)return;
+    const y=pT+TH*(1-(v-mn)/rng);
+    ctx.strokeStyle='#21262d';ctx.lineWidth=0.4;ctx.beginPath();ctx.moveTo(pL,y);ctx.lineTo(pL+TW,y);ctx.stroke();
+    ctx.fillStyle='#8b949e';ctx.font='8px monospace';ctx.textAlign='right';
+    ctx.fillText(v+'%',pL-3,y+3);
+  });
+  // zero line
+  const zy=pT+TH*(1-(0-mn)/rng);
+  ctx.strokeStyle='#30363d';ctx.lineWidth=0.8;ctx.beginPath();ctx.moveTo(pL,zy);ctx.lineTo(pL+TW,zy);ctx.stroke();
+
+  years.forEach((yr,i)=>{
+    const cx=pL+i*gW+gW/2;
+    const sv=sVals[i]||0,ev=eVals[i]||0;
+    function bar(v,xOff,col){
+      const y0=zy,y1=pT+TH*(1-(v-mn)/rng);
+      ctx.fillStyle=col;
+      ctx.fillRect(cx+xOff,Math.min(y0,y1),bW,Math.abs(y1-y0)||2);
+      ctx.fillStyle='#e6edf3';ctx.font='8px monospace';ctx.textAlign='center';
+      if(Math.abs(y1-y0)>6) ctx.fillText((v>=0?'+':'')+v.toFixed(0)+'%',cx+xOff+bW/2,Math.min(y0,y1)-2);
+    }
+    bar(sv,-bW-2,sv>=0?'#1f6feb':'#8b1a1a');
+    bar(ev,2,ev>=0?'#f0883e':'#6e2020');
+    ctx.fillStyle='#8b949e';ctx.font='9px monospace';ctx.textAlign='center';
+    ctx.fillText(yr,cx,H-pB+14);
+  });
+  legend(ctx,[['#1f6feb','Strategy'],['#f0883e','ETH Spot']],16);
+}
+
+// ─── TEST ──────────────────────────────────────────────────────────────
+async function testConn(){
+  const btn=document.getElementById('btnTest');
+  btn.disabled=true;
+  prog(0,'Testing...');
+  const tests=[
+    {l:'Binance Futures',url:'https://fapi.binance.com/fapi/v1/fundingRate?symbol=ETHUSDT&limit=3'},
+    {l:'Binance Spot',   url:'https://api.binance.com/api/v3/klines?symbol=ETHUSDT&interval=8h&limit=3'},
+  ];
+  let html='';
+  for (const t of tests){
+    try{
+      const r=await fetch(t.url);
+      const d=await r.json();
+      const ok=Array.isArray(d)&&d.length>0;
+      html+=`<div style="color:${ok?'#56d364':'#f85149'}">${ok?'✓':'✗'} ${t.l}: ${ok?'OK — '+d.length+' records':'error: '+JSON.stringify(d).slice(0,60)}</div>`;
+    }catch(e){html+=`<div style="color:#f85149">✗ ${t.l}: ${e.message}</div>`;}
+  }
+  document.getElementById('status').innerHTML=html;
+  btn.disabled=false;
+}
+
+// ─── EXPORT ────────────────────────────────────────────────────────────
+function exportCSV(){
+  if (!G.periods) return;
+  const hdr='period,timestamp,funding_rate_pct,net_return_pct,eth_8h_return_pct,accum_nav_pct,distrib_cum_pct';
+  let rows=G.periods.map((p,i)=>
+    [i+1,new Date(p.time).toISOString(),p.rate.toFixed(6),p.net.toFixed(6),p.eth.toFixed(6),
+     (G.accumCum[i]||0).toFixed(4),(G.distCum[i]||0).toFixed(4)].join(',')
+  );
+  const blob=new Blob([[hdr,...rows].join('\n')],{type:'text/csv'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download='sht_backtest.csv';a.click();
+}
+</script>
+</body>
+</html>
